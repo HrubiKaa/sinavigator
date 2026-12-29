@@ -1,0 +1,10 @@
+:root { font-family: system-ui, sans-serif; color: #0b1a2a; background: #fff; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; }
+#map { flex: 1; min-height: 0; }
+#status { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: #0b2a4a; color: #fff; font-size: 16px; }
+#safety { width: min(92vw, 420px); border: 0; border-radius: 16px; padding: 24px; font-size: 18px; line-height: 1.4; }
+#safety::backdrop { background: rgb(0 0 0 / 0.6); }
+#safety h1 { margin: 0 0 12px; font-size: 24px; }
+#safety button { width: 100%; min-height: 56px; border: 0; border-radius: 12px; background: #0b2a4a; color: #fff; font-size: 20px; font-weight: 700; }

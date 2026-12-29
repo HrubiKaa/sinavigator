@@ -1,4 +1,28 @@
 // Steps of the browser check. Every step gets the helpers from e2e.mjs.
+import { readFileSync } from 'node:fs';
+
+const liftLine = (name) => JSON.parse(readFileSync(new URL('../public/data/lifts.geojson', import.meta.url), 'utf8')).features.find((f) => f.properties.name === name).geometry.coordinates;
+
+/** Yesterday with three rides on real lifts and three runs beside them, one fix per second. */
+function simulatedDay() {
+  const start = new Date();
+  start.setDate(start.getDate() - 1);
+  start.setHours(9, 0, 0, 0);
+  const id = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
+  let t = start.getTime();
+  const points = [];
+  const move = (line, ms) => {
+    for (let i = 1; i < line.length; i++) {
+      const [a, b] = [line[i - 1], line[i]];
+      const n = Math.max(1, Math.round(Math.hypot((b[0] - a[0]) * 75300, (b[1] - a[1]) * 111195) / ms));
+      for (let k = 1; k <= n; k++) { t += 1000; points.push({ t, lon: a[0] + ((b[0] - a[0]) * k) / n, lat: a[1] + ((b[1] - a[1]) * k) / n, alt: a[2] + ((b[2] - a[2]) * k) / n + Math.sin(t / 9000) * 2, acc: 5, speed: ms + Math.sin(t / 5000) }); }
+    }
+  };
+  const lift = liftLine('Burgstallalmbahn');
+  const down = [...lift].reverse().map((c, i, all) => (i === 0 || i === all.length - 1 ? c : [c[0] + 0.0014, c[1] + 0.0004, c[2]]));
+  for (let i = 0; i < 3; i++) { move(lift, 5); t += 30_000; move(down, 11); t += 60_000; }
+  return { day: { id, startedAt: start.getTime(), state: 'finished', events: [{ t: start.getTime(), type: 'start' }, { t, type: 'finish' }] }, points };
+}
 export default [
   ['map', async ({ open, rendered, check, shot, sleep, js, until }) => {
     await open();
@@ -22,13 +46,20 @@ export default [
   }],
   ['recording', async ({ js, until, check, shot, sleep, click, text, gps, send, open }) => {
     await click('Start recording');
-    for (let i = 0; i < 25; i++) { await gps(13.72 + i * 0.00008, 47.37, { speed: 10 + i / 5, altitude: 1500 - i * 2 }); await sleep(200); }
-    await gps(13.9, 47.5, { speed: 44 }); await sleep(250); // one impossible jump
-    await gps(13.72 + 26 * 0.00008, 47.37, { speed: 15 }); await sleep(3300);
-    await gps(13.72 + 27 * 0.00008, 47.37, { speed: 15 }); await sleep(500);
-    check('current speed is shown', (await text('#speed')) === '54', await text('#speed'));
+    const at = (i) => [13.72 + i * 0.00004, 47.37];
+    for (let i = 0; i < 65; i++) {
+      if (i === 40) { await gps(13.9, 47.5, { speed: 44 }); await sleep(200); } // one impossible jump
+      await gps(...at(i), { speed: 10 + i / 13, altitude: 1500 - i * 2 });
+      await sleep(180);
+    }
+    await gps(...at(66), { speed: 15, altitude: 1368 });
+    check('current speed is shown', await until(`document.querySelector('#speed').textContent === '54'`), await text('#speed'));
+    await click('At the lift');
+    check('waiting time is shown after "At the lift"', await until(`[...document.querySelectorAll('button')].some(b=>/^Waiting/.test(b.textContent))`));
+    await click('On the lift');
+    check('a run is counted', await until(`document.querySelector('#runs').textContent === '1'`), await text('#runs'));
     const top = parseInt(await text('#max-speed'), 10);
-    check('top speed ignores the jump', top >= 48 && top <= 54, await text('#max-speed'));
+    check('top speed ignores the jump', top >= 46 && top <= 54, await text('#max-speed'));
     const before = await js(`sinavigator.recorder.points.length`);
     check('fixes are recorded', before >= 20, before);
     check('track is drawn', await until(`sinavigator.map.queryRenderedFeatures({layers:['trackDone','trackLive']}).length > 0`));
@@ -50,5 +81,39 @@ export default [
     check('GPX export contains every raw fix', await until(`window.__gpx && window.__gpx[1].match(/<trkpt /g).length === sinavigator.recorder.points.length`), await js(`window.__gpx?.[0]`));
     check('GPX is valid XML', await js(`!new DOMParser().parseFromString(window.__gpx[1],'application/xml').querySelector('parsererror')`));
     await shot('06-finished');
+  }],
+  ['days', async ({ js, until, check, shot, click, text, sleep }) => {
+    const { day, points } = simulatedDay();
+    await js(`new Promise((ok,no)=>{const o=indexedDB.open('sinavigator');o.onsuccess=()=>{const tx=o.result.transaction(['days','points'],'readwrite');tx.objectStore('days').put(${JSON.stringify(day)});const s=tx.objectStore('points');for(const p of ${JSON.stringify(points)})s.add({day:'${day.id}',...p});tx.oncomplete=()=>{o.result.close();ok(true)};tx.onerror=()=>no(tx.error)}})`);
+    await click('Days');
+    check('days are listed with a season total', await until(`document.querySelectorAll('#days .day').length === 2 && /Season/.test(document.querySelector('#days').textContent)`));
+    await shot('07-days');
+    await js(`document.querySelectorAll('#days .day')[1].click()`);
+    const counts = `[document.querySelectorAll('#days .run').length, document.querySelectorAll('#days .lift').length].join()`;
+    check('three runs and three lift rides are found', await until(`${counts} === '3,3'`), await js(counts));
+    check('the lift is named', /Burgstallalmbahn/.test(await text('#days .lift')));
+    await shot('08-day');
+    await js(`document.querySelector('#days .run .head button').click()`);
+    await shot('09-edit');
+    check('all buttons on the day page are at least 56 px', await js(`[...document.querySelectorAll('#days button,#tabs button')].filter(b=>b.offsetParent).every(b=>b.offsetHeight>=56&&b.offsetWidth>=56)`));
+    await click('Merge with run 2');
+    check('merging two runs works', await until(`${counts} === '2,2'`), await js(counts));
+    await click('Undo last change');
+    check('undo works', await until(`${counts} === '3,3'`), await js(counts));
+    await js(`document.querySelector('#days .run .head button').click()`);
+    await click('Split here');
+    check('splitting a run works', await until(`${counts} === '4,3'`), await js(counts));
+    await js(`document.querySelector('#days .run .head button').click()`);
+    await click('Delete this run');
+    check('deleting a run works', await until(`${counts} === '3,3'`), await js(counts));
+    const kept = await js(`new Promise((ok)=>{const o=indexedDB.open('sinavigator');o.onsuccess=()=>{const r=o.result.transaction('points').objectStore('points').index('day').count('${day.id}');r.onsuccess=()=>{o.result.close();ok(r.result)}}})`);
+    check('corrections keep every raw fix', kept === points.length, kept);
+    await click('Show on map');
+    await sleep(1200);
+    const kinds = await js(`[...new Set(sinavigator.map.queryRenderedFeatures({layers:['trackDone']}).map(f=>f.properties.kind))].sort().join()`);
+    check('runs and lift rides are drawn differently', /lift/.test(kinds) && /run/.test(kinds), kinds);
+    await shot('10-day-on-map');
+    await click('Back to today');
+    check('back to today works', await until(`![...document.querySelectorAll('.banner')].some(b=>/Showing/.test(b.textContent))`));
   }],
 ];

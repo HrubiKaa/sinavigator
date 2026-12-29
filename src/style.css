@@ -39,3 +39,29 @@ main { position: relative; flex: 1; min-height: 0; }
 #safety::backdrop { background: rgb(0 0 0 / 0.6); }
 #safety h1 { margin: 0 0 12px; font-size: 24px; }
 #safety button { width: 100%; background: var(--navy); color: #fff; font-size: 20px; }
+
+#legend { display: grid; grid-template-columns: auto auto; gap: 0 12px; }
+#tabs { display: flex; border-top: 2px solid var(--navy); padding-bottom: env(safe-area-inset-bottom); background: #fff; }
+#tabs button { flex: 1; border: 0; border-radius: 0; }
+#tabs button[aria-current="true"] { background: var(--navy); color: #fff; }
+#panel { padding-bottom: 8px; }
+button.on { background: #ffe08a; }
+
+#days { flex: 1; min-height: 0; overflow-y: auto; padding: calc(12px + env(safe-area-inset-top)) 12px 24px; }
+#days h1 { margin: 12px 0 8px; font-size: 26px; }
+#days h2 { margin: 16px 0 8px; font-size: 20px; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.grid div { display: grid; padding: 8px; border-radius: 10px; background: #e6edf4; }
+.grid b { font-size: 20px; }
+.grid span { font-size: 14px; }
+.day { display: grid; gap: 2px; width: 100%; margin-top: 8px; padding: 10px 14px; text-align: left; }
+.day span { font-size: 15px; font-weight: 500; }
+.run, .lift { display: grid; gap: 4px; margin-top: 8px; padding: 10px 12px; border-left: 8px solid #ff6a00; border-radius: 10px; background: #f3f6f9; font-size: 16px; }
+.lift { border-color: #00897b; }
+.run .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.run .head > div { display: grid; }
+.run strong, .lift strong { font-size: 18px; }
+.tools { display: grid; gap: 8px; padding-top: 8px; }
+.tools label { display: grid; gap: 4px; }
+.tools input { width: 100%; height: 56px; }
+.note { font-weight: 600; color: #7c3a00; }

@@ -1,15 +1,16 @@
-import { type GeoJSONSource, Map as MapLibreMap, type MapGeoJSONFeature, setWorkerUrl, type StyleSpecification } from 'maplibre-gl';
+import { type ExpressionSpecification, type GeoJSONSource, Map as MapLibreMap, type MapGeoJSONFeature, setWorkerUrl, type StyleSpecification } from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { AREA_BOUNDS } from '../config/area';
 import { circleRing } from '../core/geo';
 import type { CleanPoint, TrackPoint } from '../core/track/types';
 import { splitAtGaps } from '../core/track/filter';
+import type { Segment } from '../core/track/segment';
 
 // MapLibre cannot find its own worker file after bundling. Without this no GeoJSON is drawn.
 setWorkerUrl(maplibreWorkerUrl);
 
-export const COLORS = { easy: '#0067c5', intermediate: '#d8232a', advanced: '#111111', unknown: '#6b6b6b', lift: '#7a1fa2', track: '#ff6a00' };
+export const COLORS = { easy: '#0067c5', intermediate: '#d8232a', advanced: '#111111', unknown: '#6b6b6b', lift: '#7a1fa2', track: '#ff6a00', ride: '#00897b', idle: '#8a8a8a' };
 
 const empty = { type: 'FeatureCollection' as const, features: [] };
 const data = (name: string): string => new URL(`data/${name}.geojson`, new URL(import.meta.env.BASE_URL, location.href)).href;
@@ -40,7 +41,7 @@ function style(): StyleSpecification {
       },
       { id: 'lifts', type: 'line', source: 'lifts', paint: { 'line-color': COLORS.lift, 'line-width': byZoom(1.6, 4) } },
       { id: 'track-gaps', type: 'line', source: 'trackDone', filter: ['==', ['get', 'kind'], 'gap'], paint: { 'line-color': '#444444', 'line-width': 2, 'line-dasharray': [1, 3] } },
-      ...(['trackDone', 'trackLive'] as const).map((source) => ({ id: source, type: 'line' as const, source, filter: ['!=', ['get', 'kind'], 'gap'] as ['!=', ['get', string], string], layout: round, paint: { 'line-color': COLORS.track, 'line-width': byZoom(3, 6) } })),
+      ...(['trackDone', 'trackLive'] as const).map((source) => ({ id: source, type: 'line' as const, source, filter: ['!=', ['get', 'kind'], 'gap'] as ['!=', ['get', string], string], layout: round, paint: { 'line-color': ['match', ['get', 'kind'], 'lift', COLORS.ride, ['rest', 'other'], COLORS.idle, COLORS.track] as ExpressionSpecification, 'line-width': byZoom(3, 6) } })),
       { id: 'piste-labels', type: 'symbol', source: 'pistes', minzoom: 13, filter: piste, layout: { 'symbol-placement': 'line', 'symbol-spacing': 320, 'text-field': ['concat', ['coalesce', ['get', 'ref'], ''], ' ', ['coalesce', ['get', 'name'], '']], 'text-size': 13 }, paint: { 'text-color': '#111111', ...halo } },
       { id: 'lift-labels', type: 'symbol', source: 'lifts', minzoom: 12, layout: { 'symbol-placement': 'line-center', 'text-field': ['coalesce', ['get', 'name'], ''], 'text-size': 13, 'text-offset': [0, -0.8] }, paint: { 'text-color': COLORS.lift, ...halo } },
       { id: 'places', type: 'circle', source: 'places', minzoom: 12, paint: { 'circle-radius': byZoom(3, 8), 'circle-color': '#b45309', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 } },
@@ -58,7 +59,6 @@ export class SkiMap {
   /** Keep the own position in the middle until the user moves the map. */
   follow = false;
   onFollowChange: () => void = () => {};
-  private frozen = 0;
 
   constructor(container: string, onPick: (picked: Picked | null, lon: number, lat: number) => void) {
     const { west, south, east, north } = AREA_BOUNDS;
@@ -104,15 +104,29 @@ export class SkiMap {
     if (this.follow) this.map.easeTo({ center: [p.lon, p.lat], zoom: Math.max(this.map.getZoom(), 14.5), duration: 400 });
   }
 
-  /** Long finished parts are redrawn rarely, only the short live end changes at every update. */
-  setTrack(points: readonly CleanPoint[], force = false): void {
-    if (force || points.length < this.frozen || points.length - this.frozen > 200) {
-      this.frozen = points.length;
-      const { lines, gaps } = splitAtGaps(points);
-      const feature = (kind: string, line: readonly CleanPoint[]) => ({ type: 'Feature' as const, properties: { kind }, geometry: { type: 'LineString' as const, coordinates: line.map((p) => [p.lon, p.lat]) } });
-      this.source('trackDone')?.setData({ type: 'FeatureCollection', features: [...lines.filter((l) => l.length > 1).map((l) => feature('track', l)), ...gaps.map((g) => feature('gap', g))] });
-    }
-    const tail = splitAtGaps(points.slice(Math.max(0, this.frozen - 1))).lines.filter((l) => l.length > 1);
-    this.source('trackLive')?.setData({ type: 'Feature', properties: { kind: 'track' }, geometry: { type: 'MultiLineString', coordinates: tail.map((l) => l.map((p) => [p.lon, p.lat])) } });
+  /** The analysed track, coloured by runs and lift rides. Redrawn rarely, to save battery. */
+  setTrack(points: readonly CleanPoint[], segments: readonly Segment[]): void {
+    const feature = (kind: string, line: readonly CleanPoint[]) => ({ type: 'Feature' as const, properties: { kind }, geometry: { type: 'LineString' as const, coordinates: line.map((p) => [p.lon, p.lat]) } });
+    const features = segments.flatMap((s) => {
+      const { lines, gaps } = splitAtGaps(points.slice(s.from, s.to + 1));
+      return [...lines.filter((l) => l.length > 1).map((l) => feature(s.type, l)), ...gaps.map((g) => feature('gap', g))];
+    });
+    this.source('trackDone')?.setData({ type: 'FeatureCollection', features });
+    this.setTail([]);
+  }
+
+  /** The newest fixes, which are not analysed yet. */
+  setTail(points: readonly CleanPoint[]): void {
+    const lines = splitAtGaps(points).lines.filter((l) => l.length > 1);
+    this.source('trackLive')?.setData({ type: 'Feature', properties: { kind: 'run' }, geometry: { type: 'MultiLineString', coordinates: lines.map((l) => l.map((p) => [p.lon, p.lat])) } });
+  }
+
+  fitTo(points: readonly TrackPoint[]): void {
+    if (!points.length) return;
+    const [lons, lats] = [points.map((p) => p.lon), points.map((p) => p.lat)];
+    const min = (l: number[]): number => l.reduce((a, b) => Math.min(a, b));
+    const max = (l: number[]): number => l.reduce((a, b) => Math.max(a, b));
+    this.setFollow(false);
+    this.map.fitBounds([min(lons), min(lats), max(lons), max(lats)], { padding: 40, maxZoom: 16, duration: 0 });
   }
 }

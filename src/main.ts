@@ -2,27 +2,32 @@ import { registerSW } from 'virtual:pwa-register';
 import { AREA_BOUNDS, isInside } from './config/area';
 import { TRACKER } from './config/tracker';
 import { exportFile } from './app/exportFile';
+import { loadSkiArea } from './app/mapData';
 import { PositionWatcher } from './app/position';
 import { Recorder } from './app/recorder';
 import { keepScreenOn } from './app/wakeLock';
+import { analyzeDay, type DayAnalysis } from './core/track/analyze';
 import { cleanPoints } from './core/track/filter';
 import { toGpx } from './core/track/gpx';
-import { speedsMs, topSpeedMs } from './core/track/speed';
-import type { TrackPoint } from './core/track/types';
+import { speedsMs } from './core/track/speed';
+import type { Day, TrackPoint } from './core/track/types';
 import { openStore } from './storage/db';
 import { setBanner } from './ui/banners';
-import { $ } from './ui/dom';
-import { duration } from './ui/format';
-import { SkiMap } from './ui/map';
+import { DaysView } from './ui/daysView';
+import { $, h } from './ui/dom';
+import { dayName, duration } from './ui/format';
 import { showInfo } from './ui/info';
+import { SkiMap } from './ui/map';
 import { TrackPanel } from './ui/trackPanel';
 import './style.css';
 
 declare const __BUILD_ID__: string;
 
 const skiMap = new SkiMap('map', (picked) => showInfo(picked));
+const mapLoaded = new Promise((resolve) => skiMap.map.once('load', resolve));
 const gps = new PositionWatcher();
-const store = await openStore();
+const [store, area] = await Promise.all([openStore(), loadSkiArea().catch(() => null)]);
+if (!area) setBanner('data', { text: 'The map data could not be loaded. Open the app once with internet.' });
 const recorder = new Recorder(store);
 
 // ---------- app updates: never reload during a recording ----------
@@ -34,17 +39,30 @@ const updateApp = registerSW({
   },
 });
 
-// ---------- statistics and track, recalculated from the raw fixes ----------
-let maxMs: number | null = null;
-let lastRefresh = 0;
+// ---------- statistics and track, always recalculated from the raw fixes ----------
+let live: DayAnalysis | null = null;
+/** Day shown on the map instead of today. */
+let viewing: string | null = null;
+let analysedAt = 0;
+let pauseMs = 10_000;
+const analyze = (day: Day, points: readonly TrackPoint[]): DayAnalysis => analyzeDay(points, day.events, day.edits ?? [], area);
+
 function refresh(force = false): void {
-  const now = Date.now();
-  if (!force && (document.visibilityState !== 'visible' || now - lastRefresh < 3000)) return;
-  lastRefresh = now;
-  const clean = cleanPoints(recorder.points, recorder.day?.events);
-  maxMs = topSpeedMs(clean, speedsMs(clean));
-  skiMap.setTrack(clean, force);
-  renderPanel();
+  const visible = document.visibilityState === 'visible';
+  if (force || (visible && Date.now() - analysedAt >= pauseMs)) {
+    const t = performance.now();
+    live = recorder.day ? analyze(recorder.day, recorder.points) : null;
+    // A long day takes longer to calculate, so do it less often to save battery.
+    pauseMs = Math.max(10_000, (performance.now() - t) * 60);
+    analysedAt = Date.now();
+    if (!viewing) skiMap.setTrack(live?.points ?? [], live?.segments ?? []);
+  } else if (visible && !viewing) {
+    const from = live?.points.at(-1)?.t ?? 0;
+    let i = recorder.points.length;
+    while (i > 0 && recorder.points[i - 1]!.t >= from) i--;
+    skiMap.setTail(cleanPoints(recorder.points.slice(i), recorder.day?.events));
+  }
+  if (visible) renderPanel();
 }
 
 function liveSpeed(): { ms: number | null; uncertain: boolean } {
@@ -52,9 +70,10 @@ function liveSpeed(): { ms: number | null; uncertain: boolean } {
   if (!p || Date.now() - p.t > TRACKER.liveSpeedMaxAgeS * 1000) return { ms: null, uncertain: false };
   const uncertain = p.acc > TRACKER.maxAccuracyM;
   if (p.speed !== null) return { ms: p.speed, uncertain };
-  const tail = cleanPoints(recorder.points.slice(-15));
-  return { ms: speedsMs(tail).at(-1) ?? null, uncertain: true };
+  return { ms: speedsMs(cleanPoints(recorder.points.slice(-15))).at(-1) ?? null, uncertain: true };
 }
+
+const exportDay = (day: Day, points: readonly TrackPoint[]): void => void exportFile(`sinavigator-${day.id}.gpx`, 'application/gpx+xml', toGpx(day, points));
 
 const panel = new TrackPanel($('#panel'), {
   start: () => {
@@ -64,13 +83,20 @@ const panel = new TrackPanel($('#panel'), {
   pause: () => run(() => recorder.pause()),
   resume: () => run(() => recorder.resume()),
   finish: () => run(() => recorder.finish()),
-  exportGpx: () => {
-    if (recorder.day) void exportFile(`sinavigator-${recorder.day.id}.gpx`, 'application/gpx+xml', toGpx(recorder.day, recorder.points));
-  },
+  atLift: () => run(() => recorder.mark('atLift')),
+  onLift: () => run(() => recorder.mark('onLift')),
+  exportGpx: () => recorder.day && exportDay(recorder.day, recorder.points),
 });
 
+function waitingSince(): number | null {
+  const last = recorder.day?.events.filter((e) => e.type === 'atLift' || e.type === 'onLift').at(-1);
+  if (recorder.state !== 'recording' || last?.type !== 'atLift') return null;
+  // Boarding without pressing "On the lift" is recognised from the track.
+  return live?.lifts.some((l) => l.start >= last.t) || Date.now() - last.t > 5400_000 ? null : last.t;
+}
+
 function renderPanel(): void {
-  panel.render({ state: recorder.state, speed: liveSpeed(), maxMs, startedAt: recorder.day?.startedAt ?? null, points: recorder.points.length, accuracy: gps.last?.acc ?? null, build: __BUILD_ID__ });
+  panel.render({ state: recorder.state, speed: liveSpeed(), summary: live?.summary ?? null, startedAt: recorder.day?.startedAt ?? null, points: recorder.points.length, accuracy: gps.last?.acc ?? null, waitingSince: waitingSince(), build: __BUILD_ID__ });
 }
 
 async function run(action: () => Promise<void>): Promise<void> {
@@ -88,10 +114,58 @@ async function onStateChange(): Promise<void> {
     gps.start();
     void navigator.storage?.persist?.();
   }
+  refresh(true);
+  if (recorder.state === 'finished' && recorder.day && live) {
+    setBanner('interrupted', null);
+    setBanner('signal', null);
+    recorder.day.summary = live.summary;
+    await store.saveDay(recorder.day).catch(() => {});
+  }
   const awake = await keepScreenOn(recording);
   setBanner('screen', recording && !awake ? { text: 'This phone cannot keep the screen on. Turn off auto-lock, otherwise the recording stops when the screen locks.' } : null);
+}
+
+// ---------- earlier days ----------
+const pointsOf = (day: Day): Promise<TrackPoint[]> => (day.id === recorder.day?.id ? Promise.resolve(recorder.points) : store.getPoints(day.id));
+
+function stopViewing(): void {
+  viewing = null;
+  setBanner('viewing', null);
   refresh(true);
 }
+
+const days = new DaysView($('#days'), {
+  list: async () => (await store.listDays()).map((d) => (d.id === recorder.day?.id ? recorder.day : d)),
+  analyze: async (day) => analyze(day, await pointsOf(day)),
+  async saveEdits(day, edits) {
+    day.edits = edits;
+    day.summary = analyze(day, await pointsOf(day)).summary;
+    await store.saveDay(day);
+    if (day.id === recorder.day?.id) refresh(true);
+  },
+  showOnMap(day, analysis) {
+    selectTab('Track');
+    viewing = day.id;
+    setBanner('viewing', { text: `Showing ${dayName(day.id)}`, action: { label: 'Back to today', run: stopViewing } });
+    skiMap.setTrack(analysis.points, analysis.segments);
+    skiMap.fitTo(analysis.points);
+  },
+  exportGpx: (day) => void pointsOf(day).then((points) => exportDay(day, points)),
+});
+
+// ---------- tabs ----------
+type Tab = 'Track' | 'Days';
+const tabs: Record<Tab, HTMLElement> = { Track: $('#panel'), Days: $('#days') };
+const tabButtons = (Object.keys(tabs) as Tab[]).map((name) => h('button', { type: 'button', onclick: () => selectTab(name) }, name));
+$('#tabs').append(...tabButtons);
+function selectTab(name: Tab): void {
+  for (const [key, view] of Object.entries(tabs)) view.hidden = key !== name;
+  tabButtons.forEach((b) => b.setAttribute('aria-current', String(b.textContent === name)));
+  $('main').hidden = name === 'Days';
+  if (name === 'Days') void days.showList();
+  else skiMap.map.resize();
+}
+selectTab('Track');
 
 // ---------- GPS ----------
 gps.onProblem = (problem) => {
@@ -109,8 +183,8 @@ gps.onFix = (p: TrackPoint) => {
   void recorder.add(p).then((added) => {
     setBanner('storage', recorder.saveFailed ? { text: 'The last positions could not be saved. Export the GPX before closing the app.' } : null);
     if (added) refresh();
+    else renderPanel();
   });
-  renderPanel();
 };
 
 setInterval(() => {
@@ -151,13 +225,13 @@ let started = false;
 const restored = await recorder.restore();
 if (restored === 'continued') {
   const [interrupted, resumed] = recorder.day!.events.slice(-2);
-  const lost = (resumed!.t - interrupted!.t) / 1000;
+  const lost = Math.max(1, (resumed!.t - interrupted!.t) / 1000);
   setBanner('interrupted', { text: `The app was closed during the recording. It continues now, ${duration(lost)} is missing.` });
 }
 if (restored === 'closed-old') setBanner('interrupted', { text: 'An unfinished recording from earlier was closed and saved.' });
 started = true;
 await onStateChange();
-skiMap.map.once('load', () => {
+void mapLoaded.then(() => {
   refresh(true);
   document.documentElement.dataset.map = 'ready';
 });
@@ -167,4 +241,4 @@ safety.onclose = () => gps.start();
 safety.showModal();
 
 // Only for checking the app from the browser console.
-Object.assign(window, { sinavigator: { map: skiMap.map, recorder, gps } });
+Object.assign(window, { sinavigator: { map: skiMap.map, recorder, gps, area, live: () => live } });

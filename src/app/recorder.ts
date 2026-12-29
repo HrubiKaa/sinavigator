@@ -73,6 +73,13 @@ export class Recorder {
   resume = (): Promise<void> => this.setState('recording', 'resume');
   finish = (): Promise<void> => this.setState('finished', 'finish');
 
+  /** Times of the lift buttons, used to measure the queue and to recognise lift rides. */
+  async mark(type: 'atLift' | 'onLift'): Promise<void> {
+    if (!this.day) return;
+    this.day.events.push({ t: this.now(), type });
+    await this.store.saveDay(this.day);
+  }
+
   private async setState(state: Day['state'], event: TrackEventType, t = this.now()): Promise<void> {
     if (!this.day) return;
     this.day.state = state;

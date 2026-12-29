@@ -1,3 +1,6 @@
+import type { DaySummary } from './analyze';
+import type { Edit } from './runs';
+
 /** One GPS fix exactly as the phone reported it. Never changed after saving. */
 export type TrackPoint = {
   /** Milliseconds since 1970. */
@@ -22,6 +25,10 @@ export type Day = {
   startedAt: number;
   state: RecordingState;
   events: TrackEvent[];
+  /** Corrections made by hand. The raw fixes stay as they are. */
+  edits?: Edit[];
+  /** Saved result for the list of days. Can always be calculated again from the fixes. */
+  summary?: DaySummary;
 };
 
 /** A fix that passed the filter. `gapBefore` means the way from the previous fix was not measured. */

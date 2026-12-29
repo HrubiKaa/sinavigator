@@ -6,11 +6,12 @@ import { circleRing } from '../core/geo';
 import type { CleanPoint, TrackPoint } from '../core/track/types';
 import { splitAtGaps } from '../core/track/filter';
 import type { Segment } from '../core/track/segment';
+import type { Route } from '../core/routing/route';
 
 // MapLibre cannot find its own worker file after bundling. Without this no GeoJSON is drawn.
 setWorkerUrl(maplibreWorkerUrl);
 
-export const COLORS = { easy: '#0067c5', intermediate: '#d8232a', advanced: '#111111', unknown: '#6b6b6b', lift: '#7a1fa2', track: '#ff6a00', ride: '#00897b', idle: '#8a8a8a' };
+export const COLORS = { easy: '#0067c5', intermediate: '#d8232a', advanced: '#111111', unknown: '#6b6b6b', lift: '#7a1fa2', track: '#ff6a00', ride: '#00897b', idle: '#8a8a8a', route: '#ffd21f' };
 
 const empty = { type: 'FeatureCollection' as const, features: [] };
 const data = (name: string): string => new URL(`data/${name}.geojson`, new URL(import.meta.env.BASE_URL, location.href)).href;
@@ -29,10 +30,14 @@ function style(): StyleSpecification {
       trackDone: { type: 'geojson', data: empty },
       trackLive: { type: 'geojson', data: empty },
       me: { type: 'geojson', data: empty },
+      route: { type: 'geojson', data: empty },
     },
     // Plain background on purpose: no third-party tiles, so it also works offline.
     layers: [
       { id: 'background', type: 'background', paint: { 'background-color': '#eef3f7' } },
+      // The route is a wide yellow band under the slopes, so their colours stay visible.
+      { id: 'route-edge', type: 'line', source: 'route', filter: ['==', ['geometry-type'], 'LineString'], layout: round, paint: { 'line-color': '#5c4700', 'line-width': byZoom(13, 30) } },
+      { id: 'route', type: 'line', source: 'route', filter: ['==', ['geometry-type'], 'LineString'], layout: round, paint: { 'line-color': COLORS.route, 'line-width': byZoom(10, 25) } },
       { id: 'connections', type: 'line', source: 'pistes', filter: ['==', ['get', 'kind'], 'connection'], layout: round, paint: { 'line-color': COLORS.unknown, 'line-width': byZoom(1, 4), 'line-dasharray': [1, 2] } },
       { id: 'pistes-casing', type: 'line', source: 'pistes', filter: piste, layout: round, paint: { 'line-color': '#ffffff', 'line-width': byZoom(4, 13) } },
       {
@@ -42,10 +47,12 @@ function style(): StyleSpecification {
       { id: 'lifts', type: 'line', source: 'lifts', paint: { 'line-color': COLORS.lift, 'line-width': byZoom(1.6, 4) } },
       { id: 'track-gaps', type: 'line', source: 'trackDone', filter: ['==', ['get', 'kind'], 'gap'], paint: { 'line-color': '#444444', 'line-width': 2, 'line-dasharray': [1, 3] } },
       ...(['trackDone', 'trackLive'] as const).map((source) => ({ id: source, type: 'line' as const, source, filter: ['!=', ['get', 'kind'], 'gap'] as ['!=', ['get', string], string], layout: round, paint: { 'line-color': ['match', ['get', 'kind'], 'lift', COLORS.ride, ['rest', 'other'], COLORS.idle, COLORS.track] as ExpressionSpecification, 'line-width': byZoom(3, 6) } })),
+      { id: 'route-arrows', type: 'symbol', source: 'route', filter: ['==', ['geometry-type'], 'LineString'], layout: { 'symbol-placement': 'line', 'symbol-spacing': 70, 'text-field': '▶', 'text-size': 15, 'text-keep-upright': false, 'text-allow-overlap': true }, paint: { 'text-color': '#111111', 'text-halo-color': COLORS.route, 'text-halo-width': 2 } },
       { id: 'piste-labels', type: 'symbol', source: 'pistes', minzoom: 13, filter: piste, layout: { 'symbol-placement': 'line', 'symbol-spacing': 320, 'text-field': ['concat', ['coalesce', ['get', 'ref'], ''], ' ', ['coalesce', ['get', 'name'], '']], 'text-size': 13 }, paint: { 'text-color': '#111111', ...halo } },
       { id: 'lift-labels', type: 'symbol', source: 'lifts', minzoom: 12, layout: { 'symbol-placement': 'line-center', 'text-field': ['coalesce', ['get', 'name'], ''], 'text-size': 13, 'text-offset': [0, -0.8] }, paint: { 'text-color': COLORS.lift, ...halo } },
       { id: 'places', type: 'circle', source: 'places', minzoom: 12, paint: { 'circle-radius': byZoom(3, 8), 'circle-color': '#b45309', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 } },
       { id: 'place-labels', type: 'symbol', source: 'places', minzoom: 13.5, layout: { 'text-field': ['get', 'name'], 'text-size': 12, 'text-anchor': 'top', 'text-offset': [0, 0.6] }, paint: { 'text-color': '#7c3a00', ...halo } },
+      { id: 'route-ends', type: 'circle', source: 'route', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 11, 'circle-color': ['match', ['get', 'end'], 'start', '#0a7a35', '#111111'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } },
       { id: 'me-accuracy', type: 'fill', source: 'me', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#00a884', 'fill-opacity': 0.18 } },
       { id: 'me', type: 'circle', source: 'me', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 9, 'circle-color': ['case', ['get', 'old'], '#8a8a8a', '#00a884'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 4 } },
     ],
@@ -121,7 +128,18 @@ export class SkiMap {
     this.source('trackLive')?.setData({ type: 'Feature', properties: { kind: 'run' }, geometry: { type: 'MultiLineString', coordinates: lines.map((l) => l.map((p) => [p.lon, p.lat])) } });
   }
 
-  fitTo(points: readonly TrackPoint[]): void {
+  setRoute(route: Route | null): void {
+    const lines = route?.legs.map((l) => l.line) ?? [];
+    const [first, last] = [lines[0]?.[0], lines[lines.length - 1]?.at(-1)];
+    const end = (name: string, c: [number, number]) => ({ type: 'Feature' as const, properties: { end: name }, geometry: { type: 'Point' as const, coordinates: c } });
+    this.source('route')?.setData({
+      type: 'FeatureCollection',
+      features: [...lines.map((l) => ({ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: l } })), ...(first && last ? [end('start', first), end('target', last)] : [])],
+    });
+    if (route) this.fitTo(lines.flat().map(([lon, lat]) => ({ lon, lat })));
+  }
+
+  fitTo(points: readonly { lon: number; lat: number }[]): void {
     if (!points.length) return;
     const [lons, lats] = [points.map((p) => p.lon), points.map((p) => p.lat)];
     const min = (l: number[]): number => l.reduce((a, b) => Math.min(a, b));

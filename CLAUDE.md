@@ -127,3 +127,7 @@ Kezdeti feltevések, NEM mért adatok; egy helyen, konfigurációban legyenek:
 - Feltöltés: a `main` ágra pusholt kódot a `.github/workflows/deploy.yml` ellenőrzi (típusok, tesztek, build), és csak siker esetén teszi ki GitHub Pagesre. Az app címe a `/sinavigator/` útvonal alatt van, ezért a Vite `base` értéke is ez.
 - A repó nyilvános: személyes adat, valódi GPX-nyomvonal, kulcs ne kerüljön bele. A commitok a GitHub "noreply" e-mail-címét használják.
 - MapLibre 6: a háttérfolyamat fájlját a `setWorkerUrl` adja meg a `src/main.ts`-ben; enélkül a GeoJSON hiba nélkül láthatatlan marad. Térképes változtatás után mindig a buildelt appot nézd meg böngészőben.
+- Naplózás: a napi állapot, a döntések és a telefonos próbalista a `NAPLO.md`-ben van. Gépi jelentések: `docs/data-report.md` (`npm run data`), `docs/routing-report.md` (`npm run report:routes`).
+- Böngészős próba: `npm run e2e` (tiszta Chrome, telefonméret, szimulált GPS, offline). Minden pusholás előtt fusson le; az élő címre: `npm run e2e -- --url <cím>`.
+- Küszöbök és feltevések: `src/config/` (tracker, analysis, routing, area). A `src/core` mappa felületfüggetlen, ez vihető majd át mobilappba.
+- Állapot (2026-12-30): a 0. verzió mind a hét pontja kész, címkék: `szakasz-1`, `szakasz-2`, `szakasz-3`. Következő: a valódi GPX-ek alapján a küszöbök hangolása.

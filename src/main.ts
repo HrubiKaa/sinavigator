@@ -6,6 +6,8 @@ import { loadSkiArea } from './app/mapData';
 import { PositionWatcher } from './app/position';
 import { Recorder } from './app/recorder';
 import { keepScreenOn } from './app/wakeLock';
+import { buildGraph, type SkiGraph } from './core/routing/graph';
+import { type Endpoint, findRoute } from './core/routing/route';
 import { analyzeDay, type DayAnalysis } from './core/track/analyze';
 import { cleanPoints } from './core/track/filter';
 import { toGpx } from './core/track/gpx';
@@ -16,14 +18,34 @@ import { setBanner } from './ui/banners';
 import { DaysView } from './ui/daysView';
 import { $, h } from './ui/dom';
 import { dayName, duration } from './ui/format';
-import { showInfo } from './ui/info';
+import { describe, showInfo } from './ui/info';
 import { SkiMap } from './ui/map';
+import { RoutePanel } from './ui/routePanel';
 import { TrackPanel } from './ui/trackPanel';
 import './style.css';
 
 declare const __BUILD_ID__: string;
 
-const skiMap = new SkiMap('map', (picked) => showInfo(picked));
+/** Set while the user picks a place for the route. */
+let picking: ((p: { lon: number; lat: number } | null) => void) | null = null;
+const skiMap = new SkiMap('map', (picked, lon, lat) => {
+  if (picking) {
+    picking({ lon, lat });
+    return;
+  }
+  if (!picked || !routePanel) {
+    showInfo(picked);
+    return;
+  }
+  const { properties } = picked;
+  const place = area?.places.find((p) => picked.layer === 'places' && p.id === properties.id);
+  const at: Endpoint = picked.layer === 'lifts' ? { liftId: String(properties.id) } : place ?? { lon, lat };
+  showInfo(picked, h('button', { type: 'button', class: 'go', onclick: () => {
+    showInfo(null);
+    selectTab('Route');
+    routePanel.setTarget({ label: describe(picked).title, at });
+  } }, 'Route here'));
+});
 const mapLoaded = new Promise((resolve) => skiMap.map.once('load', resolve));
 const gps = new PositionWatcher();
 const [store, area] = await Promise.all([openStore(), loadSkiArea().catch(() => null)]);
@@ -31,13 +53,13 @@ if (!area) setBanner('data', { text: 'The map data could not be loaded. Open the
 const recorder = new Recorder(store);
 
 // ---------- app updates: never reload during a recording ----------
-const updateApp = registerSW({
-  immediate: true,
-  onNeedRefresh() {
-    if (recorder.state !== 'recording') void updateApp(true);
-    else setBanner('update', { text: 'New version ready. It will be used after you finish the recording.' });
-  },
-});
+registerSW({ immediate: true });
+if (navigator.serviceWorker?.controller) {
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (recorder.state !== 'recording') location.reload();
+    else setBanner('update', { text: 'New version ready. It will be used the next time you open the app.' });
+  });
+}
 
 // ---------- statistics and track, always recalculated from the raw fixes ----------
 let live: DayAnalysis | null = null;
@@ -153,14 +175,35 @@ const days = new DaysView($('#days'), {
   exportGpx: (day) => void pointsOf(day).then((points) => exportDay(day, points)),
 });
 
+// ---------- route ----------
+let graph: SkiGraph | null = null;
+const routePanel = area && new RoutePanel($('#route'), {
+  area,
+  position: () => gps.last,
+  pick: (question) =>
+    new Promise((resolve) => {
+      picking?.(null);
+      picking = (p) => {
+        picking = null;
+        setBanner('pick', null);
+        resolve(p);
+      };
+      setBanner('pick', { text: question, action: { label: 'Cancel', run: () => picking?.(null) } });
+    }),
+  find: (from, to, prefs) => findRoute((graph ??= buildGraph(area)), from, to, prefs),
+  draw: (route) => skiMap.setRoute(route),
+});
+if (!area) $('#route').append(h('p', {}, 'The map data could not be loaded.'));
+
 // ---------- tabs ----------
-type Tab = 'Track' | 'Days';
-const tabs: Record<Tab, HTMLElement> = { Track: $('#panel'), Days: $('#days') };
+type Tab = 'Track' | 'Route' | 'Days';
+const tabs: Record<Tab, HTMLElement> = { Track: $('#panel'), Route: $('#route'), Days: $('#days') };
 const tabButtons = (Object.keys(tabs) as Tab[]).map((name) => h('button', { type: 'button', onclick: () => selectTab(name) }, name));
 $('#tabs').append(...tabButtons);
 function selectTab(name: Tab): void {
   for (const [key, view] of Object.entries(tabs)) view.hidden = key !== name;
   tabButtons.forEach((b) => b.setAttribute('aria-current', String(b.textContent === name)));
+  picking?.(null);
   $('main').hidden = name === 'Days';
   if (name === 'Days') void days.showList();
   else skiMap.map.resize();
@@ -241,4 +284,4 @@ safety.onclose = () => gps.start();
 safety.showModal();
 
 // Only for checking the app from the browser console.
-Object.assign(window, { sinavigator: { map: skiMap.map, recorder, gps, area, live: () => live } });
+Object.assign(window, { sinavigator: { map: skiMap.map, recorder, gps, area, live: () => live, route: () => routePanel?.debug() } });

@@ -181,7 +181,7 @@ for (const w of ways.filter((e) => e.tags?.['piste:type'])) {
   } else if (!connection && Math.abs(drop) <= 8 && length(line) > 60) notes.flat.push(`${what}: ${Math.round(length(line))} m long, ${drop.toFixed(1)} m drop`);
   if (!connection && !t['piste:difficulty']) notes.noDifficulty.push(what);
   if (w.geometry.length > 3 && dist(line[0], line.at(-1)) < 1) notes.closed.push(what);
-  pistes.push({ type: 'Feature', properties: { id: `way/${w.id}`, name: t['piste:name'] ?? t.name ?? null, ref: t['piste:ref'] ?? t.ref ?? null, difficulty: t['piste:difficulty'] ?? null, kind: connection ? 'connection' : 'piste', oneway: oneway === 'yes', mountain: m, drop: drop === null ? null : Math.round(reversed ? -drop : drop) }, geometry: { type: 'LineString', coordinates: line } });
+  pistes.push({ type: 'Feature', properties: { id: `way/${w.id}`, name: t['piste:name'] ?? t.name ?? null, ref: t['piste:ref'] ?? t.ref ?? null, difficulty: t['piste:difficulty'] ?? null, kind: connection ? 'connection' : 'piste', oneway: oneway === 'yes', bridge: Boolean(t.bridge || t.tunnel || (t.layer && t.layer !== '0')), mountain: m, drop: drop === null ? null : Math.round(reversed ? -drop : drop) }, geometry: { type: 'LineString', coordinates: line } });
 }
 
 // ---------- huts and restaurants next to the slopes ----------

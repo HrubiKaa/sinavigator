@@ -82,6 +82,49 @@ export default [
     check('GPX is valid XML', await js(`!new DOMParser().parseFromString(window.__gpx[1],'application/xml').querySelector('parsererror')`));
     await shot('06-finished');
   }],
+  ['route', async ({ js, until, check, shot, click, text, gps, sleep, send }) => {
+    const [lon, lat] = liftLine('Planaibahn I')[0];
+    await gps(lon, lat, { speed: 0, altitude: 740 });
+    await until(`Math.abs(sinavigator.gps.last.lon - ${lon}) < 1e-6`);
+    await click('Route');
+    await click('Choose hut or lift');
+    await js(`(()=>{const i=document.querySelector('#chooser input');i.value='schladminger hutte';i.dispatchEvent(new Event('input'))})()`);
+    check('search finds a hut without typing the umlaut', (await js(`document.querySelectorAll('#chooser .day').length`)) === 1);
+    await shot('11-choose');
+    await js(`document.querySelector('#chooser .day').click()`);
+    check('a route with an estimated time is shown', await until(`/^approx\\. \\d+ min$/.test(document.querySelector('#route-time')?.textContent)`), await text('#route-time'));
+    check('the route uses both Planai gondolas', /Planaibahn I.*Planaibahn II/.test(await text('#route-steps')));
+    await sleep(1500);
+    check('the route is drawn', (await js(`sinavigator.map.queryRenderedFeatures({layers:['route']}).length`)) > 0);
+    check('all buttons on the route page are at least 56 px', await js(`[...document.querySelectorAll('#route button,#route select,#tabs button')].filter(b=>b.offsetParent).every(b=>b.offsetHeight>=56&&b.offsetWidth>=56)`));
+    await shot('12-route');
+    const before = await text('#route-time');
+    await click('Change');
+    for (let i = 0; i < 5; i++) await click('+');
+    check('longer waiting makes the route longer', (await text('#route-time')) !== before, `${before} -> ${await text('#route-time')}`);
+    for (let i = 0; i < 5; i++) await click('−');
+    await click('Blue');
+    await shot('13-route-form');
+    await js(`document.querySelector('[aria-label="Pick the start on the map"]').click()`);
+    const at = await js(`(()=>{const l=sinavigator.area.pistes.items.find(p=>p.info.name==='Weitmoosabfahrt').line[3];sinavigator.map.jumpTo({center:[l[0],l[1]],zoom:15});const p=sinavigator.map.project([l[0],l[1]]);const r=document.querySelector('#map').getBoundingClientRect();return [r.x+p.x,r.y+p.y]})()`);
+    await sleep(600);
+    const tap = async ([x, y]) => { for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }); };
+    await tap(at);
+    check('the start can be picked on the map', await until(`!document.querySelector('.banner[data-id="pick"]') && !!sinavigator.route().from`));
+    await shot('14-picked-start');
+    // From a lift on the map: tap it, then "Route here".
+    const hut = await js(`(()=>{const p=sinavigator.area.places.find(p=>p.name==='Krummholzhütte');sinavigator.map.jumpTo({center:[p.lon,p.lat],zoom:16});const q=sinavigator.map.project([p.lon,p.lat]);const r=document.querySelector('#map').getBoundingClientRect();return [r.x+q.x,r.y+q.y]})()`);
+    await until(`sinavigator.map.queryRenderedFeatures({layers:['places']}).length > 0`);
+    await sleep(500);
+    await tap(hut);
+    check('tapping a hut opens its card', await until(`/Krummholzhütte/.test(document.querySelector('#info').textContent) && !document.querySelector('#info').hidden`));
+    await shot('15-hut-card');
+    await click('Route here');
+    check('a route or a clear answer follows', await until(`!!(document.querySelector('#route-time') || document.querySelector('#route-message'))`), (await text('#route-time')) || (await text('#route-message')));
+    await sleep(800);
+    await shot('16-route-to-hut');
+    await click('Track');
+  }],
   ['days', async ({ js, until, check, shot, click, text, sleep }) => {
     const { day, points } = simulatedDay();
     await js(`new Promise((ok,no)=>{const o=indexedDB.open('sinavigator');o.onsuccess=()=>{const tx=o.result.transaction(['days','points'],'readwrite');tx.objectStore('days').put(${JSON.stringify(day)});const s=tx.objectStore('points');for(const p of ${JSON.stringify(points)})s.add({day:'${day.id}',...p});tx.oncomplete=()=>{o.result.close();ok(true)};tx.onerror=()=>no(tx.error)}})`);

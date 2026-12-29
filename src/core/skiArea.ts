@@ -2,7 +2,7 @@ import type { LonLat } from './geo';
 import { LineIndex } from './lineIndex';
 
 export type Lift = { id: string; name: string | null; type: string; mountain: string; oneway: string | null; duration: number | null };
-export type Piste = { id: string; name: string | null; ref: string | null; difficulty: string | null; kind: 'piste' | 'connection'; oneway: boolean; mountain: string; drop: number | null };
+export type Piste = { id: string; name: string | null; ref: string | null; difficulty: string | null; kind: 'piste' | 'connection'; oneway: boolean; bridge?: boolean; mountain: string; drop: number | null };
 export type Place = { id: string; name: string; kind: string; distance: number; lon: number; lat: number };
 
 type Feature = { properties: unknown; geometry: { coordinates: unknown } };

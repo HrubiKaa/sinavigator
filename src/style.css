@@ -22,7 +22,10 @@ main { position: relative; flex: 1; min-height: 0; }
 #locate.on { background: var(--navy); color: #fff; }
 #info { position: absolute; z-index: 1; left: 8px; right: 8px; bottom: 30px; display: flex; align-items: center; gap: 8px; padding: 10px; border-radius: 12px; background: #fff; box-shadow: 0 2px 10px rgb(0 0 0 / 0.4); }
 #info > div { flex: 1; min-width: 0; display: grid; gap: 2px; font-size: 15px; }
-#info strong { font-size: 19px; }
+#info strong { font-size: 19px; overflow-wrap: anywhere; }
+#info > div > * { min-width: 0; }
+#info > div { grid-template-columns: minmax(0, 1fr); }
+#info button { flex: none; }
 
 #panel { padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: #fff; border-top: 3px solid var(--navy); }
 .live { display: flex; align-items: center; gap: 12px; }
@@ -65,3 +68,24 @@ button.on { background: #ffe08a; }
 .tools label { display: grid; gap: 4px; }
 .tools input { width: 100%; height: 56px; }
 .note { font-weight: 600; color: #7c3a00; }
+
+#route { max-height: 52vh; overflow-y: auto; padding: 8px 12px; background: #fff; border-top: 3px solid var(--navy); }
+.row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.row > span { width: 66px; font-weight: 600; }
+.row .wide { flex: 1; min-width: 0; padding: 0 8px; overflow: hidden; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.row select, .row input { flex: 1; min-width: 0; min-height: 56px; padding: 0 12px; border: 2px solid var(--navy); border-radius: 12px; background: #fff; color: var(--navy); font: 700 18px system-ui, sans-serif; }
+[aria-pressed="true"].max-blue { background: #0067c5; color: #fff; }
+[aria-pressed="true"].max-red { background: #d8232a; color: #fff; }
+[aria-pressed="true"].max-black { background: #111; color: #fff; }
+.route-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.route-head > div { display: grid; min-width: 0; }
+.route-head b { font-size: 26px; }
+#route-steps { margin: 8px 0 0; padding: 0; list-style: none; }
+#route-steps li { display: grid; padding: 8px 10px; margin-bottom: 4px; border-left: 10px solid #6b6b6b; border-radius: 8px; background: #f3f6f9; font-size: 16px; }
+#route-steps .lift { border-color: #7a1fa2; }
+#route-steps .novice, #route-steps .easy { border-color: #0067c5; }
+#route-steps .intermediate { border-color: #d8232a; }
+#route-steps .advanced { border-color: #111; }
+#chooser { width: 100vw; max-width: 600px; height: 100dvh; max-height: none; margin: 0 auto; padding: calc(12px + env(safe-area-inset-top)) 12px 0; border: 0; overflow: hidden; }
+#chooser[open] { display: flex; flex-direction: column; }
+.choices { flex: 1; overflow-y: auto; padding-bottom: 24px; }

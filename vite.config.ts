@@ -12,7 +12,8 @@ export default defineConfig({
   },
   plugins: [
     VitePWA({
-      registerType: 'autoUpdate',
+      // 'prompt' so that an update never reloads the page during a recording.
+      registerType: 'prompt',
       workbox: {
         globPatterns: ['**/*.{js,mjs,css,html,png,svg,geojson,json}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,

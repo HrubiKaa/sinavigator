@@ -9,7 +9,19 @@
     <title>Sínavigátor</title>
   </head>
   <body>
-    <div id="map"></div>
+    <main>
+      <div id="map"></div>
+      <div id="banners" role="status"></div>
+      <ul id="legend" aria-label="Legend">
+        <li><i style="background: #0067c5"></i>Easy</li>
+        <li><i style="background: #d8232a"></i>Medium</li>
+        <li><i style="background: #111"></i>Difficult</li>
+        <li><i style="background: #7a1fa2"></i>Lift</li>
+      </ul>
+      <button id="locate" type="button" aria-label="Center on my position">◎</button>
+      <aside id="info" hidden></aside>
+    </main>
+    <section id="panel"></section>
     <dialog id="safety">
       <h1>Before you ski</h1>
       <p>This map can be wrong. On-site signs and closures always take priority.</p>
@@ -17,7 +29,6 @@
       <p>Do not look at your phone while skiing.</p>
       <form method="dialog"><button type="submit">I understand</button></form>
     </dialog>
-    <footer id="status"></footer>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
